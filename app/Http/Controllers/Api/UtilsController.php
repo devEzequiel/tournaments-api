@@ -8,6 +8,6 @@ class UtilsController extends Controller
 {
     public function healthCheck()
     {
-        echo "ok";
+        echo 'ok';
     }
 }

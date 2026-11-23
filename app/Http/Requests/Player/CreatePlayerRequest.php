@@ -8,8 +8,6 @@ class CreatePlayerRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
-     *
-     * @return bool
      */
     public function authorize(): bool
     {
@@ -26,7 +24,7 @@ class CreatePlayerRequest extends FormRequest
         return [
             'name' => ['string', 'required', 'unique:players,name'],
             'team_id' => ['int', 'required', 'exists:teams,id'],
-            'gk' => ['boolean', 'nullable', 'in:0,1']
+            'gk' => ['boolean', 'nullable', 'in:0,1'],
         ];
     }
 }

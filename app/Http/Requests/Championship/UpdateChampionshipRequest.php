@@ -3,13 +3,12 @@
 namespace App\Http\Requests\Championship;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateChampionshipRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
-     *
-     * @return bool
      */
     public function authorize(): bool
     {
@@ -24,10 +23,11 @@ class UpdateChampionshipRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['string', 'required', 'unique:championships,name,' . $this->get('championship_id')->id . ',id'],
+            'name' => ['string', 'required', 'max:255', Rule::unique('championships', 'name')->ignore($this->route('id'))],
             'description' => ['string', 'nullable'],
-            'rounds' => ['numeric', 'required'],
-            'playoffs' => ['boolean', 'required']
+            'rounds' => ['required', 'integer', 'min:1', 'max:20'],
+            'playoffs' => ['boolean', 'required'],
+            'playoff_type' => ['nullable', 'required_if:playoffs,true', 'in:final,semifinal'],
         ];
     }
 }

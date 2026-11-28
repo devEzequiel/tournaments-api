@@ -2,15 +2,15 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Model que representa uma partida (fixture) no sistema.
- * 
+ *
  * Uma fixture é um confronto entre dois times em um campeonato.
  * Pode ser uma partida de fase de grupos ou de playoffs.
- * 
+ *
  * @property int $id Identificador único da partida
  * @property int $championship_id ID do campeonato
  * @property int $home_team_id ID do time mandante
@@ -25,13 +25,15 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string|null $playoff_stage Estágio do playoff ('semifinal', 'final')
  * @property int|null $playoff_game_number Número do jogo no playoff (1, 2, 3)
  * @property bool $decided_by_penalty Se foi decidido por pênaltis
- * @property \Carbon\Carbon|null $played_at Data em que a partida foi realizada
- * 
+ * @property int|null $penalty_winner_team_id Time vencedor na disputa de pênaltis
+ * @property Carbon|null $played_at Data em que a partida foi realizada
+ *
  * @method static create(array $data)
  */
 class Fixture extends BaseModel
 {
     public $timestamps = false;
+
     protected $fillable = [
         'championship_id',
         'home_team_id',
@@ -40,18 +42,19 @@ class Fixture extends BaseModel
         'game_number',
         'home_goals',
         'away_goals',
-        'playoff_round', //1 final, 2 semi, 3 terceiro lugar, 4 quartas
-        'is_played', //0 to play, 1 played
+        'playoff_round', // 1 final, 2 semi, 3 terceiro lugar, 4 quartas
+        'is_played', // 0 to play, 1 played
         'is_playoff', // Se é jogo de playoff
         'playoff_stage', // 'semifinal', 'final'
         'playoff_game_number', // 1, 2, 3
         'decided_by_penalty', // Se foi decidido por pênaltis
-        'played_at'
+        'penalty_winner_team_id',
+        'played_at',
     ];
 
     /**
      * Retorna o time mandante da partida.
-     * 
+     *
      * @return BelongsTo Relacionamento com o time da casa
      */
     public function homeTeam(): BelongsTo
@@ -61,7 +64,7 @@ class Fixture extends BaseModel
 
     /**
      * Retorna o time visitante da partida.
-     * 
+     *
      * @return BelongsTo Relacionamento com o time visitante
      */
     public function awayTeam(): BelongsTo
@@ -71,7 +74,7 @@ class Fixture extends BaseModel
 
     /**
      * Retorna o campeonato ao qual a partida pertence.
-     * 
+     *
      * @return BelongsTo Relacionamento com o campeonato
      */
     public function championship(): BelongsTo

@@ -8,8 +8,6 @@ class UpdateTeamRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
-     *
-     * @return bool
      */
     public function authorize(): bool
     {
@@ -24,9 +22,9 @@ class UpdateTeamRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['string', 'required', 'unique:teams,name,' . $this->get('team_id')->id],
+            'name' => ['string', 'required', 'unique:teams,name,'.$this->get('team_id')->id],
             'first_color' => ['string', 'required'],
-            'second_color' => ['string', 'nullable']
+            'second_color' => ['string', 'nullable'],
         ];
     }
 }

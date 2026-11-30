@@ -2,9 +2,11 @@
 
 namespace App\Modules\Championship;
 
+use App\Domain\Tournament\PlayedMatch;
+use App\Domain\Tournament\SeriesResult;
 use App\Models\Championship;
 use App\Models\Fixture;
-use App\Modules\Championship\ChampionshipAnalyticService;
+use Illuminate\Support\Facades\Log;
 
 class PlayoffGeneratorService
 {
@@ -22,7 +24,7 @@ class PlayoffGeneratorService
     {
         $championship = Championship::findOrFail($championshipId);
 
-        if (!$championship->playoffs || !$championship->playoff_type) {
+        if (! $championship->playoffs || ! $championship->playoff_type) {
             return;
         }
 
@@ -73,13 +75,13 @@ class PlayoffGeneratorService
 
         // Jogo 1: 3º vs 2º (ida série 1)
         $this->createPlayoffFixture($championship, $third->team_id, $second->team_id, 'semifinal', 1, 1);
-        
+
         // Jogo 2: 4º vs 1º (ida série 2)
         $this->createPlayoffFixture($championship, $fourth->team_id, $first->team_id, 'semifinal', 1, 2);
-        
+
         // Jogo 3: 2º vs 3º (volta série 1)
         $this->createPlayoffFixture($championship, $second->team_id, $third->team_id, 'semifinal', 2, 1);
-        
+
         // Jogo 4: 1º vs 4º (volta série 2)
         $this->createPlayoffFixture($championship, $first->team_id, $fourth->team_id, 'semifinal', 2, 2);
     }
@@ -100,7 +102,7 @@ class PlayoffGeneratorService
 
         $roundNumber = $lastRound + 1;
 
-        Fixture::create([
+        Fixture::query()->create([
             'championship_id' => $championship->id,
             'home_team_id' => $homeTeamId,
             'away_team_id' => $awayTeamId,
@@ -123,7 +125,7 @@ class PlayoffGeneratorService
     {
         $fixture = Fixture::findOrFail($fixtureId);
 
-        if (!$fixture->is_playoff || !$fixture->is_played) {
+        if (! $fixture->is_playoff || ! $fixture->is_played) {
             return;
         }
 
@@ -136,10 +138,10 @@ class PlayoffGeneratorService
             ->where(function ($query) use ($fixture) {
                 $query->where(function ($q) use ($fixture) {
                     $q->where('home_team_id', $fixture->home_team_id)
-                      ->where('away_team_id', $fixture->away_team_id);
+                        ->where('away_team_id', $fixture->away_team_id);
                 })->orWhere(function ($q) use ($fixture) {
                     $q->where('home_team_id', $fixture->away_team_id)
-                      ->where('away_team_id', $fixture->home_team_id);
+                        ->where('away_team_id', $fixture->home_team_id);
                 });
             })
             ->where('is_played', true)
@@ -147,39 +149,20 @@ class PlayoffGeneratorService
 
         $team1Id = min($fixture->home_team_id, $fixture->away_team_id);
         $team2Id = max($fixture->home_team_id, $fixture->away_team_id);
+        $series = new SeriesResult(
+            $team1Id,
+            $team2Id,
+            $seriesGames->map(fn (Fixture $game) => new PlayedMatch(
+                $game->home_team_id,
+                $game->away_team_id,
+                $game->home_goals,
+                $game->away_goals,
+                (bool) $game->decided_by_penalty,
+                penaltyWinnerTeamId: $game->penalty_winner_team_id,
+            ))
+        );
 
-        $team1Wins = 0;
-        $team2Wins = 0;
-        $team1AwayGoals = 0;
-        $team2AwayGoals = 0;
-
-        foreach ($seriesGames as $game) {
-            // Contabilizar gols fora de casa
-            if ($game->home_team_id == $team1Id) {
-                $team2AwayGoals += $game->away_goals;
-            } else {
-                $team1AwayGoals += $game->away_goals;
-            }
-            
-            if ($game->home_goals > $game->away_goals) {
-                if ($game->home_team_id == $team1Id) {
-                    $team1Wins++;
-                } else {
-                    $team2Wins++;
-                }
-            } elseif ($game->home_goals < $game->away_goals) {
-                if ($game->away_team_id == $team1Id) {
-                    $team1Wins++;
-                } else {
-                    $team2Wins++;
-                }
-            }
-        }
-
-        // Empate em vitórias (1-1)? Verificar gols fora
-        if ($team1Wins === 1 && $team2Wins === 1) {
-            // Se gols fora também estão empatados, criar jogo 3
-            if ($team1AwayGoals === $team2AwayGoals) {
+        if ($series->needsDecider()) {
             $alreadyHasGame3 = Fixture::where('championship_id', $championship->id)
                 ->where('is_playoff', true)
                 ->where('playoff_stage', $stage)
@@ -187,33 +170,31 @@ class PlayoffGeneratorService
                 ->where(function ($query) use ($team1Id, $team2Id) {
                     $query->where(function ($q) use ($team1Id, $team2Id) {
                         $q->where('home_team_id', $team1Id)
-                          ->where('away_team_id', $team2Id);
+                            ->where('away_team_id', $team2Id);
                     })->orWhere(function ($q) use ($team1Id, $team2Id) {
                         $q->where('home_team_id', $team2Id)
-                          ->where('away_team_id', $team1Id);
+                            ->where('away_team_id', $team1Id);
                     });
                 })
                 ->exists();
 
-                if (!$alreadyHasGame3) {
-                    $standings = $this->analyticService->getStanding($championship->id);
-                    $team1Rank = $standings->search(fn($item) => $item->team_id === $team1Id);
-                    $team2Rank = $standings->search(fn($item) => $item->team_id === $team2Id);
+            if (! $alreadyHasGame3) {
+                $standings = $this->analyticService->getStanding($championship->id);
+                $team1Rank = $standings->search(fn ($item) => $item->team_id === $team1Id);
+                $team2Rank = $standings->search(fn ($item) => $item->team_id === $team2Id);
 
-                    $homeTeamId = $team1Rank < $team2Rank ? $team1Id : $team2Id;
-                    $awayTeamId = $homeTeamId === $team1Id ? $team2Id : $team1Id;
+                $homeTeamId = $team1Rank < $team2Rank ? $team1Id : $team2Id;
+                $awayTeamId = $homeTeamId === $team1Id ? $team2Id : $team1Id;
 
-                    $this->createPlayoffFixture($championship, $homeTeamId, $awayTeamId, $stage, 3);
-                }
+                $this->createPlayoffFixture($championship, $homeTeamId, $awayTeamId, $stage, 3);
             }
-            // Se gols fora diferentes, já há um vencedor (não precisa de jogo 3)
         }
 
         // Se alguém venceu a semifinal (2 vitórias), verifica se já pode criar a final
         if ($stage === 'semifinal') {
-             // For single-elimination or best-of-series where one team is decisive
-             // We trigger updateFinalWithWinner widely
-             $this->updateFinalWithWinner($championship, $team1Id);
+            // For single-elimination or best-of-series where one team is decisive
+            // We trigger updateFinalWithWinner widely
+            $this->updateFinalWithWinner($championship, $team1Id);
         }
     }
 
@@ -222,9 +203,9 @@ class PlayoffGeneratorService
      */
     private function updateFinalWithWinner(Championship $championship, int $winnerId): void
     {
-        \Log::info('Verificando criação de final', [
+        Log::info('Verificando criação de final', [
             'championship_id' => $championship->id,
-            'winner_id' => $winnerId
+            'winner_id' => $winnerId,
         ]);
 
         // Buscar TODOS os jogos de semifinal (jogados e não jogados)
@@ -236,18 +217,18 @@ class PlayoffGeneratorService
 
         $semifinalGames = $allSemifinalGames->where('is_played', true);
 
-        \Log::info('Jogos de semifinal', [
+        Log::info('Jogos de semifinal', [
             'total' => $allSemifinalGames->count(),
-            'jogados' => $semifinalGames->count()
+            'jogados' => $semifinalGames->count(),
         ]);
 
         // Agrupa os jogos por série (confronto), mantendo a ordem de criação
         $series = [];
         $seriesOrder = []; // Para manter a ordem de criação
-        
+
         foreach ($allSemifinalGames as $game) {
-            $key = min($game->home_team_id, $game->away_team_id) . '-' . max($game->home_team_id, $game->away_team_id);
-            if (!isset($series[$key])) {
+            $key = min($game->home_team_id, $game->away_team_id).'-'.max($game->home_team_id, $game->away_team_id);
+            if (! isset($series[$key])) {
                 $series[$key] = [
                     'team1' => min($game->home_team_id, $game->away_team_id),
                     'team2' => max($game->home_team_id, $game->away_team_id),
@@ -263,14 +244,18 @@ class PlayoffGeneratorService
                 ];
                 $seriesOrder[] = $key; // Adiciona na ordem de criação
             }
-            
+
             $series[$key]['total_games']++;
-            
-            if (!$game->is_played) {
+
+            if (! $game->is_played) {
                 continue;
             }
-            
+
             $series[$key]['games_played']++;
+
+            if ($game->playoff_game_number === 3 && $game->decided_by_penalty && $game->penalty_winner_team_id) {
+                $series[$key]['winner'] = $game->penalty_winner_team_id;
+            }
 
             // Contabilizar gols e gols fora de casa
             if ($game->home_team_id == $series[$key]['team1']) {
@@ -298,27 +283,29 @@ class PlayoffGeneratorService
             }
         }
 
-        \Log::info('Séries de semifinal', ['series' => $series, 'ordem' => $seriesOrder]);
+        Log::info('Séries de semifinal', ['series' => $series, 'ordem' => $seriesOrder]);
 
         // Determina o vencedor de cada série na ordem de criação
         $winners = [];
         foreach ($seriesOrder as $key) {
             $serie = $series[$key];
-            
+
             // Verifica se a série está completa e tem um vencedor
             // Uma série está completa quando:
             // 1. Um time tem 2 vitórias (independente de quantos jogos foram jogados), OU
             // 2. Jogaram os 2 jogos base E critério de gols fora decidiu, OU
             // 3. Jogaram o jogo 3 decisivo
-            
-            $serieWinner = null;
-            
+
+            $serieWinner = $serie['winner'];
+
             // Se tem 2 vitórias, série está decidida (independente da ordem dos jogos)
-            if ($serie['team1_wins'] >= 2) {
+            if ($serieWinner) {
+                // A disputa de pênaltis do jogo decisivo prevalece sobre os gols do agregado.
+            } elseif ($serie['team1_wins'] >= 2) {
                 $serieWinner = $serie['team1'];
             } elseif ($serie['team2_wins'] >= 2) {
                 $serieWinner = $serie['team2'];
-            } 
+            }
             // Se jogaram pelo menos 2 jogos
             elseif ($serie['games_played'] >= 2) {
                 // Se empataram em vitórias (1-1 ou 0-0)
@@ -340,8 +327,8 @@ class PlayoffGeneratorService
                             } else {
                                 // Empate total - usa melhor classificação
                                 $standings = $this->analyticService->getStanding($championship->id);
-                                $team1Rank = $standings->search(fn($item) => $item->team_id === $serie['team1']);
-                                $team2Rank = $standings->search(fn($item) => $item->team_id === $serie['team2']);
+                                $team1Rank = $standings->search(fn ($item) => $item->team_id === $serie['team1']);
+                                $team2Rank = $standings->search(fn ($item) => $item->team_id === $serie['team2']);
                                 $serieWinner = $team1Rank < $team2Rank ? $serie['team1'] : $serie['team2'];
                             }
                         }
@@ -356,15 +343,15 @@ class PlayoffGeneratorService
                     // Não marca vencedor ainda
                 }
             }
-            
+
             if ($serieWinner) {
                 $winners[] = $serieWinner;
             }
         }
 
-        \Log::info('Vencedores das semifinais', [
+        Log::info('Vencedores das semifinais', [
             'winners_count' => count($winners),
-            'winners' => $winners
+            'winners' => $winners,
         ]);
 
         // SOMENTE criar a final se AMBAS as séries tiverem vencedor definido
@@ -374,26 +361,26 @@ class PlayoffGeneratorService
                 ->where('playoff_stage', 'final')
                 ->exists();
 
-            \Log::info('Status da final', ['final_exists' => $finalExists]);
+            Log::info('Status da final', ['final_exists' => $finalExists]);
 
-            if (!$finalExists) {
+            if (! $finalExists) {
                 $standings = $this->analyticService->getStanding($championship->id);
-                $team1Rank = $standings->search(fn($item) => $item->team_id === $winners[0]);
-                $team2Rank = $standings->search(fn($item) => $item->team_id === $winners[1]);
+                $team1Rank = $standings->search(fn ($item) => $item->team_id === $winners[0]);
+                $team2Rank = $standings->search(fn ($item) => $item->team_id === $winners[1]);
 
                 $betterTeam = $team1Rank < $team2Rank ? $winners[0] : $winners[1];
                 $worseTeam = $betterTeam === $winners[0] ? $winners[1] : $winners[0];
 
-                \Log::info('Criando partidas de final', [
+                Log::info('Criando partidas de final', [
                     'better_team' => $betterTeam,
-                    'worse_team' => $worseTeam
+                    'worse_team' => $worseTeam,
                 ]);
 
                 // Ida e Volta na Final
                 $this->createPlayoffFixture($championship, $worseTeam, $betterTeam, 'final', 1);
                 $this->createPlayoffFixture($championship, $betterTeam, $worseTeam, 'final', 2);
 
-                \Log::info('Partidas de final criadas com sucesso');
+                Log::info('Partidas de final criadas com sucesso');
             }
         }
     }
@@ -411,8 +398,8 @@ class PlayoffGeneratorService
 
         $series = [];
         foreach ($semifinalGames as $game) {
-            $key = min($game->home_team_id, $game->away_team_id) . '-' . max($game->home_team_id, $game->away_team_id);
-            if (!isset($series[$key])) {
+            $key = min($game->home_team_id, $game->away_team_id).'-'.max($game->home_team_id, $game->away_team_id);
+            if (! isset($series[$key])) {
                 $series[$key] = [
                     'team1' => min($game->home_team_id, $game->away_team_id),
                     'team2' => max($game->home_team_id, $game->away_team_id),
@@ -451,10 +438,10 @@ class PlayoffGeneratorService
                 ->where('playoff_stage', 'final')
                 ->exists();
 
-            if (!$finalExists) {
+            if (! $finalExists) {
                 $standings = $this->analyticService->getStanding($championship->id);
-                $team1Rank = $standings->search(fn($item) => $item->team_id === $winners[0]);
-                $team2Rank = $standings->search(fn($item) => $item->team_id === $winners[1]);
+                $team1Rank = $standings->search(fn ($item) => $item->team_id === $winners[0]);
+                $team2Rank = $standings->search(fn ($item) => $item->team_id === $winners[1]);
 
                 $betterTeam = $team1Rank < $team2Rank ? $winners[0] : $winners[1];
                 $worseTeam = $betterTeam === $winners[0] ? $winners[1] : $winners[0];
@@ -487,13 +474,17 @@ class PlayoffGeneratorService
             // Agrupa por time para contar vitórias e gols
             $teams = [];
             foreach ($finalGames as $game) {
+                if ($game->playoff_game_number === 3 && $game->decided_by_penalty && $game->penalty_winner_team_id) {
+                    return $game->penalty_winner_team_id;
+                }
+
                 $team1 = min($game->home_team_id, $game->away_team_id);
                 $team2 = max($game->home_team_id, $game->away_team_id);
 
-                if (!isset($teams[$team1])) {
+                if (! isset($teams[$team1])) {
                     $teams[$team1] = ['wins' => 0, 'goals' => 0, 'away_goals' => 0];
                 }
-                if (!isset($teams[$team2])) {
+                if (! isset($teams[$team2])) {
                     $teams[$team2] = ['wins' => 0, 'goals' => 0, 'away_goals' => 0];
                 }
 
@@ -528,7 +519,7 @@ class PlayoffGeneratorService
             if (count($teamIds) === 2) {
                 $team1Id = $teamIds[0];
                 $team2Id = $teamIds[1];
-                
+
                 if ($teams[$team1Id]['wins'] === $teams[$team2Id]['wins']) {
                     // Critério de gols fora
                     if ($teams[$team1Id]['away_goals'] > $teams[$team2Id]['away_goals']) {
@@ -536,7 +527,7 @@ class PlayoffGeneratorService
                     } elseif ($teams[$team2Id]['away_goals'] > $teams[$team1Id]['away_goals']) {
                         return $team2Id;
                     }
-                    
+
                     // Se gols fora empatados, usa saldo total de gols
                     if ($teams[$team1Id]['goals'] > $teams[$team2Id]['goals']) {
                         return $team1Id;
@@ -550,6 +541,7 @@ class PlayoffGeneratorService
         }
 
         $standings = $this->analyticService->getStanding($championshipId);
+
         return $standings->first()?->team_id;
     }
 }

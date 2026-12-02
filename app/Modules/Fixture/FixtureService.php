@@ -9,11 +9,15 @@ use App\Models\Fixture;
 use App\Models\Goal;
 use App\Models\PlayerRate;
 use App\Models\Team;
-use App\Services\BaseService;
-use App\Services\Fixture\Exception;
-use Illuminate\Support\Facades\DB;
-use App\Modules\Championship\PlayoffGeneratorService;
+use App\Models\TeamPlayer;
 use App\Modules\Championship\ChampionshipAnalyticService;
+use App\Modules\Championship\FinalRoundGeneratorService;
+use App\Modules\Championship\PlayoffGeneratorService;
+use App\Services\BaseService;
+use App\Support\Exceptions\RecordNotFound;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class FixtureService extends BaseService implements FixtureContract
 {
@@ -21,28 +25,28 @@ class FixtureService extends BaseService implements FixtureContract
 
     public function __construct(Championship $championship)
     {
-        parent::__construct(new Fixture());
+        parent::__construct(new Fixture);
         $this->championship = $championship;
     }
 
     /**
-     * @throws Exception
+     * @throws RecordNotFound
      */
     public function findFixture(int $fixture_id)
     {
-        $fixtures = Fixture::query()
+        $fixture = Fixture::query()
             ->where('id', $fixture_id)
             ->with('awayTeam', 'homeTeam')
-            ->get();
+            ->first();
 
-        if (!$fixtures) {
-            throw new Exception('Confronto não encontrado');
+        if (! $fixture) {
+            throw RecordNotFound::fixture($fixture_id);
         }
 
-        return $fixtures;
+        return $fixture;
     }
 
-    public function getAllFixtures(int $championship_id): \Illuminate\Database\Eloquent\Collection|array
+    public function getAllFixtures(int $championship_id): Collection|array
     {
         return $this->model::query()
             ->with('homeTeam', 'awayTeam')
@@ -73,7 +77,8 @@ class FixtureService extends BaseService implements FixtureContract
                 'fixtures.is_playoff',
                 'fixtures.playoff_stage',
                 'fixtures.playoff_game_number',
-                'fixtures.is_played'
+                'fixtures.penalty_winner_team_id',
+                'fixtures.is_played',
             ])
             ->where('fixtures.championship_id', $championship_id)
             ->orderBy('fixtures.round_number', 'ASC')
@@ -82,11 +87,11 @@ class FixtureService extends BaseService implements FixtureContract
 
         $championship = Championship::find($championship_id);
         $champion = null;
-        
-        if ($championship) {
-            $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship()));
+
+        if ($championship?->finished_at) {
+            $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship));
             $championId = $playoffService->getChampion($championship_id);
-            
+
             if ($championId) {
                 $champion = Team::find($championId);
             }
@@ -103,8 +108,7 @@ class FixtureService extends BaseService implements FixtureContract
         ];
     }
 
-    public
-    function getUnplayedFixtures(int $championship_id): \Illuminate\Database\Eloquent\Collection|array
+    public function getUnplayedFixtures(int $championship_id): Collection|array
     {
         return $this->model::query()
             ->leftJoin('teams as home_team', 'fixtures.home_team_id', '=', 'home_team.id')
@@ -135,148 +139,188 @@ class FixtureService extends BaseService implements FixtureContract
     public function playMatch(array $data)
     {
         $fixture = $this->model::find($data['fixture_id']);
-        $fixture->update(
-            [
+        if (! $fixture) {
+            throw RecordNotFound::fixture($data['fixture_id']);
+        }
+
+        if ($fixture->is_played) {
+            throw new \DomainException('Esta partida já foi registrada e não pode ser alterada.');
+        }
+
+        $this->validateMatchData($fixture, $data);
+
+        return DB::transaction(function () use ($fixture, $data) {
+            $fixture->update([
                 'home_goals' => $data['home_goals'],
                 'away_goals' => $data['away_goals'],
                 'is_played' => true,
                 'played_at' => now(),
                 'decided_by_penalty' => $data['decided_by_penalty'] ?? false,
-            ]
-        );
-
-        if (!is_null($fixture->playoff_round) && $fixture->playoff_round > 1) {
-            return $this->createNextPlayoffRound(
-                $fixture->championship, $fixture->championship->teams, $fixture->playoff_round
-            );
-        }
-
-        if (isset($data['goals']) && count($data['goals']) > 0) {
-            //apaga todos antes de adicionar
-            Goal::query()->where('fixture_id', $fixture->id)->delete();
-
-            foreach ($data['goals'] as $goal) {
-                Goal::query()
-                    ->create([
-                        'fixture_id' => $fixture->id,
-                        'scorer_id' => $goal['scorer_id'] ?? null,
-                        'assist_id' => $goal['assist_id'] ?? null
-                    ]);
-            }
-        }
-
-        if (isset($data['rates']) && count($data['rates']) > 0) {
-            //Apaga todas as notas dos jogadores antes de adicionar, pra evitar duplicatas
-            PlayerRate::query()->where('fixture_id', $fixture->id)->delete();
-
-            foreach ($data['rates'] as $rate) {
-                PlayerRate::query()
-                    ->create([
-                        'fixture_id' => $fixture->id,
-                        'player_id' => $rate['player_id'],
-                        'rate' => $rate['rate']
-                    ]);
-            }
-        }
-
-        $champ = Championship::find($fixture->championship_id);
-
-        // Verifica se deve gerar automaticamente a rodada final
-        $finalRoundGenerated = $this->checkAndGenerateFinalRound($champ);
-
-        // Verifica se é um jogo de playoff e se precisa gerar terceiro jogo
-        if ($fixture->is_playoff) {
-            $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship()));
-            $playoffService->checkAndCreateDecisiveGame($fixture->id);
-        }
-
-        // Verifica se todos os jogos da fase de grupos terminaram e tem playoffs
-        $playoffsGenerated = false;
-        \Log::info('Verificando geração de playoffs', [
-            'championship_id' => $champ->id,
-            'has_playoffs' => $champ->playoffs,
-            'playoff_type' => $champ->playoff_type
-        ]);
-        
-        if ($champ->playoffs && $champ->playoff_type) {
-            $regularSeasonEnded = !Fixture::where('championship_id', $champ->id)
-                ->where(function($query) {
-                    $query->where('is_playoff', false)
-                          ->orWhereNull('is_playoff');
-                })
-                ->where('is_played', false)
-                ->exists();
-            
-            $playoffNotStarted = !Fixture::where('championship_id', $champ->id)
-                ->where('is_playoff', true)
-                ->exists();
-
-            \Log::info('Status da temporada regular', [
-                'championship_id' => $champ->id,
-                'regular_season_ended' => $regularSeasonEnded,
-                'playoff_not_started' => $playoffNotStarted
+                'penalty_winner_team_id' => $data['penalty_winner_team_id'] ?? null,
             ]);
 
-            if ($regularSeasonEnded && $playoffNotStarted) {
-                \Log::info('Gerando playoffs', [
-                    'championship_id' => $champ->id,
-                    'playoff_type' => $champ->playoff_type
-                ]);
-                $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship()));
-                $playoffService->generatePlayoffs($champ->id);
-                $playoffsGenerated = true;
-            }
-        }
+            // A presença de uma lista vazia significa que os eventos foram revisados e removidos.
+            if (array_key_exists('goals', $data)) {
+                Goal::query()->where('fixture_id', $fixture->id)->delete();
 
-        $has_fixtures = Fixture::query()
-            ->where('championship_id', $fixture->championship_id)
-            ->where('is_played', false)
-            ->get();
-        
-        // Verifica se o campeonato terminou (sem partidas pendentes)
-        if (!$has_fixtures->count()) {
-            // Para campeonatos COM playoffs, verifica se a final foi concluída
-            if ($champ->playoffs) {
-                $finalCompleted = Fixture::where('championship_id', $champ->id)
+                foreach ($data['goals'] ?? [] as $goal) {
+                    Goal::query()->create([
+                        'fixture_id' => $fixture->id,
+                        'scorer_id' => $goal['scorer_id'] ?? null,
+                        'assist_id' => $goal['assist_id'] ?? null,
+                    ]);
+                }
+            }
+
+            if (array_key_exists('rates', $data)) {
+                PlayerRate::query()->where('fixture_id', $fixture->id)->delete();
+
+                foreach ($data['rates'] ?? [] as $rate) {
+                    PlayerRate::query()->create([
+                        'fixture_id' => $fixture->id,
+                        'player_id' => $rate['player_id'],
+                        'rate' => $rate['rate'],
+                    ]);
+                }
+            }
+
+            $champ = Championship::findOrFail($fixture->championship_id);
+
+            // Verifica se deve gerar automaticamente a rodada final
+            $finalRoundGenerated = $this->checkAndGenerateFinalRound($champ);
+
+            // Verifica se é um jogo de playoff e se precisa gerar terceiro jogo
+            if ($fixture->is_playoff) {
+                $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship));
+                $playoffService->checkAndCreateDecisiveGame($fixture->id);
+            }
+
+            // Verifica se todos os jogos da fase de grupos terminaram e tem playoffs
+            $playoffsGenerated = false;
+            Log::info('Verificando geração de playoffs', [
+                'championship_id' => $champ->id,
+                'has_playoffs' => $champ->playoffs,
+                'playoff_type' => $champ->playoff_type,
+            ]);
+
+            if ($champ->playoffs && $champ->playoff_type) {
+                $regularSeasonEnded = ! Fixture::where('championship_id', $champ->id)
+                    ->where(function ($query) {
+                        $query->where('is_playoff', false)
+                            ->orWhereNull('is_playoff');
+                    })
+                    ->where('is_played', false)
+                    ->exists();
+
+                $playoffNotStarted = ! Fixture::where('championship_id', $champ->id)
                     ->where('is_playoff', true)
-                    ->where('playoff_stage', 'final')
-                    ->where('is_played', true)
-                    ->count();
-                
-                $totalFinalGames = Fixture::where('championship_id', $champ->id)
-                    ->where('is_playoff', true)
-                    ->where('playoff_stage', 'final')
-                    ->count();
-                
-                // Se todas as finais foram jogadas, marca como finalizado
-                if ($finalCompleted > 0 && $finalCompleted === $totalFinalGames) {
+                    ->exists();
+
+                Log::info('Status da temporada regular', [
+                    'championship_id' => $champ->id,
+                    'regular_season_ended' => $regularSeasonEnded,
+                    'playoff_not_started' => $playoffNotStarted,
+                ]);
+
+                if ($regularSeasonEnded && $playoffNotStarted) {
+                    Log::info('Gerando playoffs', [
+                        'championship_id' => $champ->id,
+                        'playoff_type' => $champ->playoff_type,
+                    ]);
+                    $playoffService = new PlayoffGeneratorService(new ChampionshipAnalyticService(new Championship));
+                    $playoffService->generatePlayoffs($champ->id);
+                    $playoffsGenerated = true;
+                }
+            }
+
+            $has_fixtures = Fixture::query()
+                ->where('championship_id', $fixture->championship_id)
+                ->where('is_played', false)
+                ->get();
+
+            // Verifica se o campeonato terminou (sem partidas pendentes)
+            if (! $has_fixtures->count()) {
+                // Para campeonatos COM playoffs, verifica se a final foi concluída
+                if ($champ->playoffs) {
+                    $finalCompleted = Fixture::where('championship_id', $champ->id)
+                        ->where('is_playoff', true)
+                        ->where('playoff_stage', 'final')
+                        ->where('is_played', true)
+                        ->count();
+
+                    $totalFinalGames = Fixture::where('championship_id', $champ->id)
+                        ->where('is_playoff', true)
+                        ->where('playoff_stage', 'final')
+                        ->count();
+
+                    // Se todas as finais foram jogadas, marca como finalizado
+                    if ($finalCompleted > 0 && $finalCompleted === $totalFinalGames) {
+                        $champ->update(['finished_at' => now()]);
+
+                        $has_awards = Award::where('championship_id', $fixture->championship_id)->exists();
+
+                        if (! $has_awards) {
+                            $this->saveAwards($fixture);
+                        }
+                    }
+                } else {
+                    // Campeonatos SEM playoffs
                     $champ->update(['finished_at' => now()]);
-                    
-                    $has_awards = Award::where('championship_id', $fixture->championship_id)->exists();
-                    
-                    if (!$has_awards) {
+
+                    if (! Award::where('championship_id', $fixture->championship_id)->exists()) {
                         $this->saveAwards($fixture);
                     }
                 }
-            } else {
-                // Campeonatos SEM playoffs
-                $champ->update(['finished_at' => now()]);
+            }
 
-                $has_awards = $champ->whereHas('awards', function ($query) use ($fixture) {
-                    $query->where('championship_id', $fixture->championship_id);
-                });
+            return [
+                'success' => true,
+                'final_round_generated' => $finalRoundGenerated,
+                'playoffs_generated' => $playoffsGenerated,
+            ];
+        });
+    }
 
-                if (!$has_awards->count()) {
-                    $this->saveAwards($fixture);
-                }
+    private function validateMatchData(Fixture $fixture, array $data): void
+    {
+        if (array_key_exists('goals', $data) && count($data['goals']) !== $data['home_goals'] + $data['away_goals']) {
+            throw new \DomainException('A quantidade de eventos de gol deve ser igual ao placar informado.');
+        }
+
+        $teamIds = [$fixture->home_team_id, $fixture->away_team_id];
+        $playerIds = collect($data['goals'] ?? [])
+            ->flatMap(fn (array $goal) => [$goal['scorer_id'] ?? null, $goal['assist_id'] ?? null])
+            ->merge(collect($data['rates'] ?? [])->pluck('player_id'))
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique();
+
+        if ($playerIds->isNotEmpty()) {
+            $eligiblePlayers = TeamPlayer::query()
+                ->whereIn('team_id', $teamIds)
+                ->where('current_team', true)
+                ->whereIn('player_id', $playerIds)
+                ->pluck('player_id')
+                ->unique();
+
+            if ($eligiblePlayers->count() !== $playerIds->count()) {
+                throw new \DomainException('Gols, assistências e avaliações devem pertencer a jogadores dos times da partida.');
             }
         }
 
-        return [
-            'success' => true,
-            'final_round_generated' => $finalRoundGenerated,
-            'playoffs_generated' => $playoffsGenerated
-        ];
+        $decidedByPenalty = (bool) ($data['decided_by_penalty'] ?? false);
+        if (! $decidedByPenalty) {
+            return;
+        }
+
+        if (! $fixture->is_playoff || $fixture->playoff_game_number !== 3 || $data['home_goals'] !== $data['away_goals']) {
+            throw new \DomainException('Pênaltis só podem decidir o terceiro jogo de uma série de playoff empatado.');
+        }
+
+        $winnerId = (int) ($data['penalty_winner_team_id'] ?? 0);
+        if (! in_array($winnerId, $teamIds, true)) {
+            throw new \DomainException('Informe qual dos dois times venceu nos pênaltis.');
+        }
     }
 
     /**
@@ -310,11 +354,13 @@ class FixtureService extends BaseService implements FixtureContract
         if ($unplayedPreviousMatches === 0) {
             // Todas as rodadas anteriores foram jogadas - gera a rodada final
             try {
-                \App\Modules\Championship\FinalRoundGeneratorService::generateFinalRound($championship->id);
+                FinalRoundGeneratorService::generateFinalRound($championship->id);
+
                 return true;
             } catch (\Exception $e) {
                 // Log do erro mas não interrompe o fluxo
-                \Log::warning("Erro ao gerar rodada final automaticamente: " . $e->getMessage());
+                Log::warning('Erro ao gerar rodada final automaticamente: '.$e->getMessage());
+
                 return false;
             }
         }
@@ -331,13 +377,13 @@ class FixtureService extends BaseService implements FixtureContract
         $champion = null;
         if ($championship->playoffs) {
             // Para campeonatos com playoffs, usar o serviço de playoffs
-            $playoffService = new \App\Modules\Championship\PlayoffGeneratorService(
-                new \App\Modules\Championship\ChampionshipAnalyticService(new Championship())
+            $playoffService = new PlayoffGeneratorService(
+                new ChampionshipAnalyticService(new Championship)
             );
             $champion = $playoffService->getChampion($championshipId);
         } else {
             // Para campeonatos sem playoffs, o primeiro colocado na tabela
-            $analyticService = new \App\Modules\Championship\ChampionshipAnalyticService(new Championship());
+            $analyticService = new ChampionshipAnalyticService(new Championship);
             $standings = $analyticService->getStanding($championshipId);
             $champion = $standings->first()?->team_id;
         }
@@ -371,9 +417,7 @@ class FixtureService extends BaseService implements FixtureContract
             ->orderByDesc('assist_count')
             ->first();
 
-        // Salvar awards com o campeão
-        DB::table('awards')->insert([
-            'championship_id' => $championshipId,
+        Award::query()->updateOrCreate(['championship_id' => $championshipId], [
             'first_place' => $champion,
             'best_player' => $bestPlayer?->player_id,
             'golden_boot' => $goldenBoot?->scorer_id,
@@ -388,8 +432,7 @@ class FixtureService extends BaseService implements FixtureContract
         $this->createPlayoffFixtures($championship, $classifiedTeams);
     }
 
-    private
-    function getTopTeams(Championship $championship, $limit)
+    private function getTopTeams(Championship $championship, $limit)
     {
         return Team::select('teams.*')
             ->join('fixtures as home_fixtures', function ($join) use ($championship) {
@@ -428,8 +471,7 @@ class FixtureService extends BaseService implements FixtureContract
             ->get();
     }
 
-    private
-    function createPlayoffFixtures(Championship $championship, $classifiedTeams): void
+    private function createPlayoffFixtures(Championship $championship, $classifiedTeams): void
     {
 
         $firstIndex = 0;
@@ -452,9 +494,7 @@ class FixtureService extends BaseService implements FixtureContract
             $lastIndex--;
         }
 
-        return;
     }
-
 
     private function createNextPlayoffRound(Championship $championship, $classifiedTeams, int $currentRound)
     {

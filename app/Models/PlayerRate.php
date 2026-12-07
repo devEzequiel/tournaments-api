@@ -4,13 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Model que representa a avaliação de um jogador em uma partida.
- * 
+ *
  * Permite avaliar o desempenho individual de cada jogador
  * após cada partida disputada.
- * 
+ *
  * @property int $id Identificador único
  * @property int $fixture_id ID da partida avaliada
  * @property int $player_id ID do jogador avaliado
@@ -21,31 +22,28 @@ class PlayerRate extends Model
     use HasFactory;
 
     protected $table = 'player_rates';
+
     public $timestamps = false;
+
     protected $fillable = [
         'fixture_id',
         'player_id',
-        'rate'
+        'rate',
     ];
 
     /**
      * Retorna o jogador avaliado.
-     * 
-     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
      */
-    public function player()
+    public function player(): BelongsTo
     {
-        $this->belongsTo(Player::class);
+        return $this->belongsTo(Player::class);
     }
 
     /**
      * Retorna a partida em que a avaliação foi feita.
-     * 
-     * @return \Illuminate\Database\Eloquent\Relations\BelongsTo
      */
-    public function fixture()
+    public function fixture(): BelongsTo
     {
-        $this->belongsTo(Fixture::class);
+        return $this->belongsTo(Fixture::class);
     }
-
 }

@@ -8,9 +8,7 @@ use Illuminate\Http\JsonResponse;
 
 class FixtureController extends Controller
 {
-    public function __construct(protected FixtureService $service)
-    {
-    }
+    public function __construct(protected FixtureService $service) {}
 
     public function getFixtures(int $championship_id)
     {
@@ -47,10 +45,8 @@ class FixtureController extends Controller
 
     public function playMatch(PlayMatchRequest $request)
     {
-        $request->validated();
-        $data = $request->all();
         try {
-            $result = $this->service->playMatch($data);
+            $result = $this->service->playMatch($request->validated());
 
             $message = 'Partida jogada com sucesso';
             if (isset($result['final_round_generated']) && $result['final_round_generated']) {

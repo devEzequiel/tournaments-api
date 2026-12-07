@@ -4,17 +4,17 @@ namespace App\Modules\Team;
 
 use App\Contracts\TeamContract;
 use App\Models\Goal;
-use App\Models\Player;
 use App\Models\PlayerRate;
 use App\Models\Team;
 use App\Models\TeamPlayer;
 use App\Services\BaseService;
 use Exception;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Serviço responsável pela lógica de negócio de Times.
- * 
+ *
  * Gerencia operações CRUD de times, incluindo:
  * - Criação e atualização de times
  * - Consulta de jogadores atuais do time
@@ -28,25 +28,26 @@ class TeamService extends BaseService implements TeamContract
      */
     public function __construct()
     {
-        parent::__construct(new Team());
+        parent::__construct(new Team);
     }
 
     /**
      * Cria um novo time.
-     * 
-     * @param array $data Dados do time (name, first_color, second_color)
+     *
+     * @param  array  $data  Dados do time (name, first_color, second_color)
      * @return bool Sucesso da operação
      */
     public function create($data): bool
     {
-        return (bool)$this->model::create($data);
+        return (bool) $this->model::create($data);
     }
 
     /**
      * Busca um time pelo ID.
-     * 
-     * @param int $id ID do time
+     *
+     * @param  int  $id  ID do time
      * @return Team Time encontrado
+     *
      * @throws Exception Quando o time não é encontrado
      */
     public function find(int $id)
@@ -55,7 +56,7 @@ class TeamService extends BaseService implements TeamContract
             ->where('id', $id)
             ->first();
 
-        if (!$team) {
+        if (! $team) {
             throw new Exception('Time não encontrado');
         }
 
@@ -64,11 +65,12 @@ class TeamService extends BaseService implements TeamContract
 
     /**
      * Retorna os jogadores atualmente no time.
-     * 
+     *
      * Filtra apenas jogadores com current_team = true.
-     * 
-     * @param int $id ID do time
-     * @return \Illuminate\Support\Collection Lista de jogadores
+     *
+     * @param  int  $id  ID do time
+     * @return Collection Lista de jogadores
+     *
      * @throws Exception Em caso de erro
      */
     public function getCurrentPlayers(int $id)
@@ -92,8 +94,9 @@ class TeamService extends BaseService implements TeamContract
             ->with('players')
             ->get();
 
-        if (!$team)
+        if (! $team) {
             throw new Exception('Nenhum time encontrado');
+        }
 
         return $team;
     }
@@ -103,12 +106,13 @@ class TeamService extends BaseService implements TeamContract
      */
     public function update($data, $id): bool
     {
-        $team = $this->model::find((int)$id);
+        $team = $this->model::find((int) $id);
 
-        if (!$team)
+        if (! $team) {
             throw new Exception('Time não encontrado');
+        }
 
-        return (bool)$team->update($data);
+        return (bool) $team->update($data);
     }
 
     /**
@@ -118,10 +122,11 @@ class TeamService extends BaseService implements TeamContract
     {
         $team = $this->model::find($id);
 
-        if (!$team)
+        if (! $team) {
             throw new Exception('Time não encontrado');
+        }
 
-        return (bool)$team->delete();
+        return (bool) $team->delete();
     }
 
     public function findByName(string $name)
@@ -138,11 +143,11 @@ class TeamService extends BaseService implements TeamContract
             )
             ->first();
 
-        if (!$team) {
+        if (! $team) {
             return null;
         }
 
-        $players =  TeamPlayer::query()
+        $players = TeamPlayer::query()
             ->where('team_id', $team->id)
             ->where('current_team', true)
             ->first();
@@ -152,7 +157,8 @@ class TeamService extends BaseService implements TeamContract
         }
 
         $team->players = $this->getTeamStats($team->id, 'goals');
-//        dd($team->toArray());
+
+        //        dd($team->toArray());
         return $team;
     }
 
@@ -258,9 +264,9 @@ class TeamService extends BaseService implements TeamContract
             ->orWhereIn('golden_boot', $playerIds)
             ->orWhereIn('playmaker', $playerIds)
             ->select(
-                DB::raw('COUNT(CASE WHEN best_player IN (' . implode(',', $playerIds->toArray()) . ') THEN 1 END) as best_player_awards'),
-                DB::raw('COUNT(CASE WHEN golden_boot IN (' . implode(',', $playerIds->toArray()) . ') THEN 1 END) as golden_boot_awards'),
-                DB::raw('COUNT(CASE WHEN playmaker IN (' . implode(',', $playerIds->toArray()) . ') THEN 1 END) as playmaker_awards')
+                DB::raw('COUNT(CASE WHEN best_player IN ('.implode(',', $playerIds->toArray()).') THEN 1 END) as best_player_awards'),
+                DB::raw('COUNT(CASE WHEN golden_boot IN ('.implode(',', $playerIds->toArray()).') THEN 1 END) as golden_boot_awards'),
+                DB::raw('COUNT(CASE WHEN playmaker IN ('.implode(',', $playerIds->toArray()).') THEN 1 END) as playmaker_awards')
             )
             ->first();
 

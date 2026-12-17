@@ -7,12 +7,12 @@ use App\Models\Player;
 use App\Models\TeamPlayer;
 use App\Services\BaseService;
 use Exception;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use function PHPUnit\Framework\isNull;
 
 /**
  * Serviço responsável pela lógica de negócio de Jogadores.
- * 
+ *
  * Gerencia operações CRUD de jogadores, incluindo:
  * - Criação de jogadores com associação a times
  * - Consulta de estatísticas (gols, assistências, prêmios)
@@ -26,16 +26,16 @@ class PlayerService extends BaseService implements PlayerContract
      */
     public function __construct()
     {
-        parent::__construct(new Player());
+        parent::__construct(new Player);
     }
 
     /**
      * Cria um novo jogador e o associa a um time.
-     * 
+     *
      * Cria o registro do jogador e a entrada na tabela pivot
      * team_player com current_team = true.
-     * 
-     * @param array $data Dados do jogador (name, team_id)
+     *
+     * @param  array  $data  Dados do jogador (name, team_id)
      * @return bool Sucesso da operação
      */
     public function create($data): bool
@@ -45,19 +45,21 @@ class PlayerService extends BaseService implements PlayerContract
             'team_id' => $data['team_id'],
             'player_id' => $player->id,
             'current_team' => true,
-            'joined_at' => now()
+            'joined_at' => now(),
         ];
         TeamPlayer::create($pivot_data);
+
         return true;
     }
 
     /**
      * Busca um jogador pelo ID com suas estatísticas completas.
-     * 
+     *
      * Retorna gols, assistências e prêmios individuais.
-     * 
-     * @param int $id ID do jogador
-     * @return \Illuminate\Support\Collection Dados do jogador
+     *
+     * @param  int  $id  ID do jogador
+     * @return Collection Dados do jogador
+     *
      * @throws Exception Quando não encontrado
      */
     public function find(int $id)
@@ -86,9 +88,8 @@ class PlayerService extends BaseService implements PlayerContract
             )
             ->groupBy('players.id', 'players.name')
             ->get();
-        ;
 
-        if (!$player) {
+        if (! $player) {
             throw new Exception('jogador não encontrado');
         }
 
@@ -97,7 +98,7 @@ class PlayerService extends BaseService implements PlayerContract
 
     /**
      * @throws Exception
-     * return data to every players
+     *                   return data to every players
      */
     public function all()
     {
@@ -125,10 +126,10 @@ class PlayerService extends BaseService implements PlayerContract
             ->groupBy('players.id')
             // ->orderByDesc('total_goals')
             ->get();
-        ;
 
-        if (!$players)
+        if (! $players) {
             throw new Exception('Nenhum jogador encontrado');
+        }
 
         return $players;
     }
@@ -142,8 +143,9 @@ class PlayerService extends BaseService implements PlayerContract
     {
         $player = $this->model::find((int) $data['id']);
 
-        if (!$player)
+        if (! $player) {
             throw new Exception('Jogador não encontrado');
+        }
 
         return (bool) $player->update($data);
     }
@@ -159,13 +161,13 @@ class PlayerService extends BaseService implements PlayerContract
             ->where('current_team', true)
             ->first();
 
-        if (!$previous_team) {
+        if (! $previous_team) {
             throw new Exception('Relação não encontrado');
         }
 
         $previous_team->update([
             'current_team' => false,
-            'left_at' => now()
+            'left_at' => now(),
         ]);
 
         if (isset($data['new_team_id'])) {
@@ -174,7 +176,7 @@ class PlayerService extends BaseService implements PlayerContract
                     'team_id' => $data['new_team_id'],
                     'player_id' => $data['player_id'],
                     'current_team' => true,
-                    'joined_at' => now()
+                    'joined_at' => now(),
                 ]
             );
         }
@@ -186,7 +188,6 @@ class PlayerService extends BaseService implements PlayerContract
      * @throws Exception
      *
      * delete player
-     *
      */
     public function delete($id): bool
     {
@@ -237,7 +238,7 @@ class PlayerService extends BaseService implements PlayerContract
             ->groupBy('players.id', 'players.name')
             ->first();
 
-        if (!$playerStats) {
+        if (! $playerStats) {
             return [];
         }
 

@@ -11,9 +11,7 @@ use Illuminate\Http\JsonResponse;
 
 class PlayerController extends Controller
 {
-    public function __construct(protected PlayerService $service)
-    {
-    }
+    public function __construct(protected PlayerService $service) {}
 
     public function index()
     {

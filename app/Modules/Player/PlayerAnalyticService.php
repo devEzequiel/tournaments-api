@@ -4,7 +4,6 @@ namespace App\Modules\Player;
 
 use App\Contracts\Analytic\PlayerAnalyticContract;
 use App\Models\Player;
-use App\Services\BaseService;
 use Illuminate\Support\Facades\DB;
 
 class PlayerAnalyticService implements PlayerAnalyticContract

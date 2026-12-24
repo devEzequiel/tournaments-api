@@ -45,7 +45,6 @@
                             id="description"
                             v-model="form.description"
                             placeholder="Descreva o campeonato..."
-                            required
                             rows="3"
                             class="form-textarea"
                         ></textarea>
@@ -285,7 +284,7 @@ export default {
 
             // Validar número mínimo de times para playoffs
             if (this.form.playoffs) {
-                const minTeams = this.form.playoff_type === 'semifinal' ? 4 : 3;
+                const minTeams = this.form.playoff_type === 'semifinal' ? 4 : 2;
                 const playoffLabel = this.form.playoff_type === 'semifinal' ? 'semifinais' : 'final';
                 if (this.form.teams.length < minTeams) {
                     this.toast.warning(`Para playoffs com ${playoffLabel} você precisa de pelo menos ${minTeams} times.`);
@@ -304,13 +303,13 @@ export default {
                 };
 
                 const response = await axios.post("/api/championship", payload);
+                const championship = response.data?.data;
 
                 this.toast.success("Campeonato criado com sucesso.");
                 this.closeModal();
                 
-                // Redirecionar para a página do campeonato
-                if (this.form.name) {
-                    const slug = this.form.name.toLowerCase().replace(/\s+/g, '-');
+                if (championship?.name) {
+                    const slug = championship.name.toLowerCase().replace(/\s+/g, '-');
                     window.location.href = `/championships/${slug}`;
                 } else {
                     this.$emit("reload");

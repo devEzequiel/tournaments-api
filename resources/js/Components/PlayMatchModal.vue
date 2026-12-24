@@ -54,6 +54,17 @@
                     </span>
                 </label>
                 <p class="penalty-hint">Marque esta opção se o jogo terminou empatado e foi decidido na disputa de pênaltis</p>
+                <div v-if="decidedByPenalty" class="penalty-winner">
+                    <span>Vencedor nos pênaltis:</span>
+                    <label>
+                        <input v-model="penaltyWinnerTeamId" type="radio" :value="match.home_team_id" />
+                        {{ match.home_team_name }}
+                    </label>
+                    <label>
+                        <input v-model="penaltyWinnerTeamId" type="radio" :value="match.away_team_id" />
+                        {{ match.away_team_name }}
+                    </label>
+                </div>
             </div>
 
             <!-- Goals Section -->
@@ -199,6 +210,7 @@ export default {
             playerRate: {}, // Notas dos jogadores com valor padrão de 6
             isSubmitting: false,
             decidedByPenalty: false,
+            penaltyWinnerTeamId: null,
             toast: useToast()
         };
     },
@@ -224,6 +236,8 @@ export default {
                     // Buscar jogadores dos times quando a partida for carregada
                     await this.fetchHomePlayers(newMatch.home_team_id);
                     await this.fetchAwayPlayers(newMatch.away_team_id);
+                    this.decidedByPenalty = false;
+                    this.penaltyWinnerTeamId = null;
                 }
             }
         }
@@ -302,6 +316,11 @@ export default {
         // Enviar dados ao backend
         async submitMatch() {
             if (this.isSubmitting) return;
+
+            if (this.decidedByPenalty && !this.penaltyWinnerTeamId) {
+                this.toast.warning("Selecione o vencedor da disputa de pênaltis.");
+                return;
+            }
             
             this.isSubmitting = true;
             
@@ -310,6 +329,7 @@ export default {
                 home_goals: this.homeGoalCount,
                 away_goals: this.awayGoalCount,
                 decided_by_penalty: this.decidedByPenalty,
+                penalty_winner_team_id: this.decidedByPenalty ? this.penaltyWinnerTeamId : null,
                 goals: [
                     ...this.homeGoals.map(goal => ({
                         scorer_id: goal.scorer_id || null,
@@ -744,6 +764,20 @@ export default {
     font-size: 13px;
     color: #666;
     line-height: 1.5;
+}
+
+.penalty-winner {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+}
+
+.penalty-winner label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
 }
 
 /* Actions */
